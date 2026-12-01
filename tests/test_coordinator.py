@@ -91,3 +91,23 @@ def test_coordinator_validation_requires_flight_no_and_date(client):
     login_as(client, "COORDINATOR")
     res = client.post("/api/proformas", json={"flight_no": "", "flight_date": ""})
     assert res.status_code == 400
+
+
+def test_new_proforma_starts_with_empty_db_and_no_prefilled_operational_data(client):
+    login_as(client, "COORDINATOR")
+    assert client.get("/api/proformas").get_json()["proformas"] == []
+
+    res = client.post(
+        "/api/proformas",
+        json={"flight_no": "PF 101", "flight_date": "10 DEC 2026", "submit": False},
+    )
+    assert res.status_code == 201
+    p = res.get_json()["proforma"]
+    assert p["rev_date"] == ""
+    assert p["ac_type"] == ""
+    assert p["cargo_in"] == ""
+    assert p["pax_in"] == ""
+    assert p["coordinator_name"] == ""
+    assert p["coordinator_signature"] == ""
+    assert p["coordinator_remarks"] == ""
+

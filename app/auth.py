@@ -8,27 +8,34 @@ from app.db import get_db
 
 
 def load_logged_in_user() -> None:
-    """Load the authenticated user from Flask session into `flask.g`."""
+    """Load the active authenticated user from Flask session into `flask.g`."""
     user_id = session.get("user_id")
     if user_id is None:
         g.user = None
         return
     row = get_db().execute(
-        "SELECT id, username, full_name, role, designation FROM users WHERE id = ?",
+        "SELECT id, username, full_name, role, designation, is_active FROM users WHERE id = ?",
         (user_id,),
     ).fetchone()
-    g.user = dict(row) if row else None
+    if row and row["is_active"]:
+        g.user = dict(row)
+    else:
+        g.user = None
 
 
 def authenticate_user(username: str, password: str) -> dict | None:
-    """Verify username and password, returning user dict on success."""
+    """Verify username, password, and active status; return user dict on success."""
     if not username or not password:
         return None
     row = get_db().execute(
-        "SELECT id, username, password_hash, full_name, role, designation FROM users WHERE username = ?",
+        """
+        SELECT id, username, password_hash, full_name, role, designation, is_active
+        FROM users
+        WHERE username = ?
+        """,
         (username.strip().lower(),),
     ).fetchone()
-    if row is None or not check_password_hash(row["password_hash"], password):
+    if row is None or not row["is_active"] or not check_password_hash(row["password_hash"], password):
         return None
     return {
         "id": row["id"],
@@ -36,6 +43,7 @@ def authenticate_user(username: str, password: str) -> dict | None:
         "full_name": row["full_name"],
         "role": row["role"],
         "designation": row["designation"],
+        "is_active": bool(row["is_active"]),
     }
 
 

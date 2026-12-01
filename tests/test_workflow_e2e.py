@@ -1,4 +1,4 @@
-"""End-to-end workflow, delay computation, and authentication tests."""
+"""End-to-end workflow, delay computation, Supabase DSN, and authentication tests."""
 
 from app.proforma_schema import compute_delay_minutes
 from tests.conftest import create_proforma_as_coordinator, login_as
@@ -22,17 +22,10 @@ def test_delay_calculation_including_midnight_rollover():
     assert compute_delay_minutes("invalid", "2200") is None
 
 
-def test_seeded_pf718_proforma_matches_pdf_and_completes_all_5_roles(client):
-    # Verify seeded PF 718 from PDF is present
+def test_clean_initial_db_and_complete_5_role_workflow(client):
+    # Clean database has zero pre-filled proformas
     login_as(client, "COORDINATOR")
-    items = client.get("/api/proformas?search=PF%20718").get_json()["proformas"]
-    assert len(items) == 1
-    pf718 = items[0]
-    assert pf718["ac_type"] == "A320"
-    assert pf718["ac_reg"] == "AP-BPN"
-    assert pf718["routing"] == "DXB ISB JED"
-    assert pf718["status"] == "PENDING_AIRLINE"
-    assert pf718["delay_summary"]["departure_delay_mins"] == 40
+    assert client.get("/api/proformas").get_json()["proformas"] == []
 
     # 1. Coordinator creates a brand new proforma PF 720
     pf720 = create_proforma_as_coordinator(client, submit=True, overrides={"flight_no": "PF 720"})
@@ -92,20 +85,24 @@ def test_seeded_pf718_proforma_matches_pdf_and_completes_all_5_roles(client):
     assert roles_in_audit == ["COORDINATOR", "AIRLINE", "DSM", "DGM", "GM"]
 
 
-def test_supabase_postgres_adapter_dsn_and_vercel_entrypoint():
+def test_supabase_postgres_adapter_dsn_and_vercel_entrypoint(monkeypatch):
     from app.db import DatabaseAdapter, resolve_database_dsn
     from api.index import app as vercel_app
 
-    dsn, is_pg = resolve_database_dsn({
-        "DATABASE": "local.sqlite",
-        "DATABASE_URL": "postgres://user:pass@db.example.supabase.co:5432/postgres",
-    })
+    # Supports Vercel Supabase integration POSTGRES_URL and strips unsupported pgbouncer/supa params
+    monkeypatch.setenv(
+        "POSTGRES_URL",
+        "postgres://postgres.eqvrfgvtmctxidluumzg:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?pgbouncer=true&supa=base-pooler.x",
+    )
+    dsn, is_pg = resolve_database_dsn({"DATABASE": "local.sqlite"})
     assert is_pg is True
     assert dsn.startswith("postgresql://")
+    assert "pgbouncer=" not in dsn
+    assert "supa=" not in dsn
+    assert "sslmode=require" in dsn
 
     adapter = DatabaseAdapter(conn=None, is_postgres=True)
     assert adapter._adapt_sql("SELECT * FROM proformas WHERE id = ? AND status = ?") == (
         "SELECT * FROM proformas WHERE id = %s AND status = %s"
     )
     assert vercel_app is not None
-

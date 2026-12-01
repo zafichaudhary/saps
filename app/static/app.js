@@ -1,19 +1,21 @@
 (() => {
   "use strict";
 
-  const ROLE_ACCOUNTS = [
-    { role: "COORDINATOR", username: "coordinator", pass: "coord123", title: "1. Coordinator", desc: "Creates & edits all operational fields and Coordinator remarks" },
-    { role: "AIRLINE", username: "airline", pass: "airline123", title: "2. Airline Representative", desc: "Views top & Coordinator section; adds Airline/Feedback remarks" },
-    { role: "DSM", username: "dsm", pass: "dsm123", title: "3. DSM (Duty Station Manager)", desc: "Views up to Airline; verifies Paper Closing Form & adds DSM remarks" },
-    { role: "DGM", username: "dgm", pass: "dgm123", title: "4. DGM (Deputy General Manager)", desc: "Views up to DSM; adds DGM remarks & approval" },
-    { role: "GM", username: "gm", pass: "gm123", title: "5. GM (General Manager)", desc: "Full oversight across all proformas & sections; optional GM remarks" },
+  const ROLE_INFO = [
+    { role: "ADMIN", title: "Admin", desc: "Manages all user accounts, roles, passwords, and system oversight" },
+    { role: "COORDINATOR", title: "1. Coordinator", desc: "Creates proformas and edits all operational fields & Coordinator remarks" },
+    { role: "AIRLINE", title: "2. Airline Representative", desc: "Views top & Coordinator section; adds Airline/Feedback remarks" },
+    { role: "DSM", title: "3. DSM (Duty Station Manager)", desc: "Views up to Airline; verifies Paper Closing Form & adds DSM remarks" },
+    { role: "DGM", title: "4. DGM (Deputy General Manager)", desc: "Views up to DSM; adds DGM remarks & approval" },
+    { role: "GM", title: "5. GM (General Manager)", desc: "Full oversight across all proformas & sections; optional GM remarks" },
   ];
 
+  // All flight, operational, and sign-off fields start completely blank when creating a proforma.
   const EMPTY_PROFORMA = {
     station: "ISLAMABAD",
     rec_no: "SAPS/ISB/OPS/TFC/F/006",
     rev_no: "00",
-    rev_date: "06NOV 2026",
+    rev_date: "",
     page_no: "01 OF 01",
     flight_no: "",
     flight_date: "",
@@ -29,10 +31,10 @@
     flt_plan_by_mr: "",
     ramp_equip_positioned_at: "",
     joining_cargo_positioned_at: "",
-    cargo_in: "NIL",
-    mail_in: "NIL",
-    cargo_out: "NIL",
-    mail_out: "NIL",
+    cargo_in: "",
+    mail_in: "",
+    cargo_out: "",
+    mail_out: "",
     counters_allocated: "",
     counters_open_time: "",
     counters_close_time: "",
@@ -40,9 +42,9 @@
     dis_pax_completed_at: "",
     cabin_cleaning_started_at: "",
     cabin_cleaning_completed_at: "",
-    uld_in: "00",
-    uld_out: "00",
-    item_found_during_cleaning: "00",
+    uld_in: "",
+    uld_out: "",
+    item_found_during_cleaning: "",
     offloading_started_at: "",
     offloading_finished_at: "",
     first_bag_on_belt_at: "",
@@ -58,18 +60,18 @@
     door_closed_at: "",
     push_back_at: "",
     airborne_at: "",
-    wchr_provided: "00",
-    wchr_used_arrival: "00",
-    wchr_used_departure: "00",
-    ahl: "NIL",
-    ohd: "NIL",
-    rush_tag_arr: "NIL",
-    dpr: "NIL",
+    wchr_provided: "",
+    wchr_used_arrival: "",
+    wchr_used_departure: "",
+    ahl: "",
+    ohd: "",
+    rush_tag_arr: "",
+    dpr: "",
     total_baggage_bags: "",
-    rush_tag_dep: "NIL",
-    crew_bag: "NIL",
-    inad_depu_depa_arr: "NIL",
-    inad_depu_depa_dep: "NIL",
+    rush_tag_dep: "",
+    crew_bag: "",
+    inad_depu_depa_arr: "",
+    inad_depu_depa_dep: "",
     post_flight_closing_by_mr: "",
     coordinator_officer_name: "",
     flight_in_charge_mr: "",
@@ -80,13 +82,14 @@
 
   const state = {
     user: null,
-    view: "loading", // loading | login | dashboard | detail | create
+    view: "loading", // loading | login | dashboard | detail | create | admin
     proformas: [],
+    adminUsers: [],
     selected: null,
     auditLogs: [],
     search: "",
     statusFilter: "",
-    flash: null, // { type: 'success'|'error'|'warning', text: string }
+    flash: null,
     busy: false,
   };
 
@@ -162,7 +165,11 @@
     try {
       const res = await api("/api/auth/me");
       state.user = res.user;
-      await loadDashboard();
+      if (state.user.role === "ADMIN") {
+        await loadAdminUsers();
+      } else {
+        await loadDashboard();
+      }
     } catch {
       state.user = null;
       state.view = "login";
@@ -183,6 +190,14 @@
     render();
   }
 
+  async function loadAdminUsers() {
+    const data = await api("/api/admin/users");
+    state.adminUsers = data.users || [];
+    state.selected = null;
+    state.view = "admin";
+    render();
+  }
+
   async function openProforma(id) {
     clearFlash();
     const data = await api(`/api/proformas/${id}`);
@@ -194,12 +209,7 @@
 
   function openNewProforma() {
     clearFlash();
-    state.selected = {
-      ...EMPTY_PROFORMA,
-      coordinator_officer_name: state.user?.full_name || "",
-      coordinator_name: state.user?.full_name || "",
-      coordinator_signature: state.user?.full_name || "",
-    };
+    state.selected = { ...EMPTY_PROFORMA };
     state.auditLogs = [];
     state.view = "create";
     render();
@@ -216,7 +226,11 @@
       });
       state.user = res.user;
       setFlash("success", `Signed in as ${res.user.full_name} (${res.user.role}).`);
-      await loadDashboard();
+      if (res.user.role === "ADMIN") {
+        await loadAdminUsers();
+      } else {
+        await loadDashboard();
+      }
     } catch (err) {
       setFlash("error", err.message);
       state.view = "login";
@@ -230,6 +244,7 @@
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     state.user = null;
     state.proformas = [];
+    state.adminUsers = [];
     state.selected = null;
     clearFlash();
     state.view = "login";
@@ -238,6 +253,7 @@
 
   function renderTopbar() {
     if (!state.user) return "";
+    const isAdmin = state.user.role === "ADMIN";
     return `
       <header class="topbar no-print">
         <div class="topbar-brand">
@@ -250,7 +266,8 @@
         <div class="topbar-user">
           <span class="role-pill">${esc(state.user.role)}</span>
           <span style="font-size:13px;">${esc(state.user.full_name)} <span style="color:#94a3b8;">(${esc(state.user.username)})</span></span>
-          ${state.view !== "dashboard" ? `<button class="btn btn-ghost-light" id="btn-back-dashboard">Dashboard</button>` : ""}
+          ${isAdmin && state.view !== "admin" ? `<button class="btn btn-ghost-light" id="btn-open-admin">User Management</button>` : ""}
+          ${state.view !== "dashboard" ? `<button class="btn btn-ghost-light" id="btn-back-dashboard">Proformas</button>` : ""}
           <button class="btn btn-ghost-light" id="btn-logout">Logout</button>
         </div>
       </header>
@@ -263,14 +280,14 @@
   }
 
   function renderLoginView() {
-    const cardsHtml = ROLE_ACCOUNTS.map(acc => `
-      <button type="button" class="role-card" data-demo-user="${esc(acc.username)}" data-demo-pass="${esc(acc.pass)}">
+    const rolesHtml = ROLE_INFO.map(info => `
+      <div class="role-card" style="cursor:default;">
         <div>
-          <div class="role-card-title">${esc(acc.title)}</div>
-          <div class="role-card-desc">${esc(acc.desc)}</div>
+          <div class="role-card-title">${esc(info.title)}</div>
+          <div class="role-card-desc">${esc(info.desc)}</div>
         </div>
-        <div class="role-card-creds">${esc(acc.username)} / ${esc(acc.pass)}</div>
-      </button>
+        <div class="role-card-creds">${esc(info.role)}</div>
+      </div>
     `).join("");
 
     return `
@@ -283,17 +300,17 @@
             </div>
             <h1 style="margin:0 0 6px;font-size:22px;color:var(--navy);">Flight Coordination Proforma</h1>
             <p style="margin:0 0 20px;font-size:13px;color:var(--muted);">
-              Sign in with your operational role account (Coordinator, Airline, DSM, DGM, or GM).
+              Sign in with your assigned SAPS operational credentials.
             </p>
             ${renderFlash()}
             <form id="login-form">
               <div class="form-group">
                 <label for="login-username">Username</label>
-                <input id="login-username" class="form-control" type="text" placeholder="e.g. coordinator" required />
+                <input id="login-username" class="form-control" type="text" autocomplete="username" placeholder="Enter username" required />
               </div>
               <div class="form-group">
                 <label for="login-password">Password</label>
-                <input id="login-password" class="form-control" type="password" placeholder="Enter password" required />
+                <input id="login-password" class="form-control" type="password" autocomplete="current-password" placeholder="Enter password" required />
               </div>
               <button type="submit" class="btn btn-primary" style="width:100%;padding:11px;" ${state.busy ? "disabled" : ""}>
                 ${state.busy ? "Signing in..." : "Sign In"}
@@ -301,14 +318,112 @@
             </form>
           </div>
           <div class="login-right">
-            <h3 style="margin:0 0 4px;font-size:15px;color:var(--navy);">Role Accounts (Quick Login)</h3>
+            <h3 style="margin:0 0 4px;font-size:15px;color:var(--navy);">Authorized Portal Roles</h3>
             <p style="margin:0 0 12px;font-size:12px;color:var(--muted);">
-              Click any role below to sign in directly and verify role-based permissions:
+              Each role sees and signs only its designated sections. Contact your Admin for account creation or password resets.
             </p>
-            <div class="role-grid">${cardsHtml}</div>
+            <div class="role-grid">${rolesHtml}</div>
           </div>
         </div>
       </div>
+    `;
+  }
+
+  function renderAdminView() {
+    const rowsHtml = state.adminUsers.map(u => `
+      <tr>
+        <td><strong>${esc(u.username)}</strong></td>
+        <td>${esc(u.full_name)}</td>
+        <td><span class="badge badge-awaiting">${esc(u.role)}</span></td>
+        <td>${esc(u.designation)}</td>
+        <td>
+          ${u.is_active
+            ? `<span class="badge badge-closed">Active</span>`
+            : `<span class="badge badge-delay">Disabled</span>`}
+        </td>
+        <td style="font-size:12px;color:var(--muted);">${esc(u.created_at)}</td>
+        <td>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-outline btn-reset-pw" data-uid="${u.id}" data-uname="${esc(u.username)}">Reset Password</button>
+            ${u.id !== state.user.id ? `
+              <button class="btn btn-outline btn-toggle-active" data-uid="${u.id}" data-active="${u.is_active ? "1" : "0"}">
+                ${u.is_active ? "Disable" : "Enable"}
+              </button>
+            ` : ""}
+          </div>
+        </td>
+      </tr>
+    `).join("");
+
+    return `
+      ${renderTopbar()}
+      <main class="container">
+        ${renderFlash()}
+        <section class="panel" style="margin-bottom:20px;">
+          <div class="panel-header">
+            <div>
+              <h2 style="margin:0;font-size:17px;color:var(--navy);">Admin &mdash; Create User Account</h2>
+              <div style="font-size:12px;color:var(--muted);">Create operational logins for Coordinator, Airline, DSM, DGM, GM, or Admin</div>
+            </div>
+          </div>
+          <form id="admin-create-user-form" style="padding:18px 20px;">
+            <div class="admin-form-grid">
+              <div class="form-group">
+                <label for="new-username">Username</label>
+                <input id="new-username" class="form-control" type="text" placeholder="e.g. coord_ali" required />
+              </div>
+              <div class="form-group">
+                <label for="new-password">Password (min 6 chars)</label>
+                <input id="new-password" class="form-control" type="password" placeholder="Strong password" required />
+              </div>
+              <div class="form-group">
+                <label for="new-fullname">Full Name</label>
+                <input id="new-fullname" class="form-control" type="text" placeholder="e.g. Ali Raza" required />
+              </div>
+              <div class="form-group">
+                <label for="new-role">Role</label>
+                <select id="new-role" class="form-control">
+                  <option value="COORDINATOR">COORDINATOR</option>
+                  <option value="AIRLINE">AIRLINE</option>
+                  <option value="DSM">DSM</option>
+                  <option value="DGM">DGM</option>
+                  <option value="GM">GM</option>
+                  <option value="ADMIN">ADMIN</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="new-designation">Designation</label>
+                <input id="new-designation" class="form-control" type="text" placeholder="e.g. Flight Coordinator" />
+              </div>
+              <div class="form-group" style="display:flex;align-items:flex-end;">
+                <button type="submit" class="btn btn-primary" style="width:100%;padding:10px;">+ Create Account</button>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2 style="margin:0;font-size:17px;color:var(--navy);">All Registered Accounts (${state.adminUsers.length})</h2>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Username</th>
+                  <th>Full Name</th>
+                  <th>Role</th>
+                  <th>Designation</th>
+                  <th>Status</th>
+                  <th>Created</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </section>
+      </main>
     `;
   }
 
@@ -320,15 +435,15 @@
     const closed = state.proformas.filter(p => p.status === "CLOSED").length;
 
     const rowsHtml = state.proformas.length === 0
-      ? `<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--muted);">No proformas found matching your filter.</td></tr>`
+      ? `<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--muted);">No flight coordination proformas yet.${role === "COORDINATOR" ? " Click \"+ New Proforma\" to create one." : ""}</td></tr>`
       : state.proformas.map(p => {
           const actionNeeded = needsMyAction(p, role);
           return `
             <tr>
               <td><strong>${esc(p.flight_no)}</strong></td>
               <td>${esc(p.flight_date)}</td>
-              <td>${esc(p.ac_type)} / ${esc(p.ac_reg)}</td>
-              <td>${esc(p.routing)}</td>
+              <td>${esc(p.ac_type || "-")} / ${esc(p.ac_reg || "-")}</td>
+              <td>${esc(p.routing || "-")}</td>
               <td>
                 <div>STA ${esc(p.sta || "-")} / ATA ${esc(p.ata || "-")}</div>
                 <div style="color:var(--muted);font-size:12px;">STD ${esc(p.std || "-")} / ATD ${esc(p.atd || "-")}</div>
@@ -339,9 +454,12 @@
                 ${actionNeeded ? `<div style="margin-top:4px;"><span class="badge" style="background:#dbeafe;color:#1d4ed8;">Action Required</span></div>` : ""}
               </td>
               <td>
-                <button class="btn ${actionNeeded ? "btn-primary" : "btn-outline"} btn-open-proforma" data-id="${p.id}">
-                  ${actionNeeded ? "Review / Sign" : (role === "COORDINATOR" ? "View / Edit" : "View Proforma")}
-                </button>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button class="btn ${actionNeeded ? "btn-primary" : "btn-outline"} btn-open-proforma" data-id="${p.id}">
+                    ${actionNeeded ? "Review / Sign" : (role === "COORDINATOR" ? "View / Edit" : "View Proforma")}
+                  </button>
+                  ${role === "ADMIN" ? `<button class="btn btn-outline btn-delete-proforma" data-id="${p.id}" data-flight="${esc(p.flight_no)}" style="color:var(--danger);border-color:#fecaca;">Delete</button>` : ""}
+                </div>
               </td>
             </tr>
           `;
@@ -380,7 +498,7 @@
               <input id="filter-search" class="form-control" style="width:220px;padding:7px 10px;" type="text" placeholder="Search Flight, Reg, Routing..." value="${esc(state.search)}" />
               <select id="filter-status" class="form-control" style="width:200px;padding:7px 10px;">
                 <option value="">All Statuses</option>
-                ${role === "COORDINATOR" || role === "GM" ? `<option value="DRAFT" ${state.statusFilter === "DRAFT" ? "selected" : ""}>Draft (Coordinator)</option>` : ""}
+                ${role === "COORDINATOR" || role === "GM" || role === "ADMIN" ? `<option value="DRAFT" ${state.statusFilter === "DRAFT" ? "selected" : ""}>Draft (Coordinator)</option>` : ""}
                 <option value="PENDING_AIRLINE" ${state.statusFilter === "PENDING_AIRLINE" ? "selected" : ""}>Pending Airline Remarks</option>
                 <option value="PENDING_DSM" ${state.statusFilter === "PENDING_DSM" ? "selected" : ""}>Pending DSM Review</option>
                 <option value="PENDING_DGM" ${state.statusFilter === "PENDING_DGM" ? "selected" : ""}>Pending DGM Review</option>
@@ -462,7 +580,7 @@
             <span class="signoff-title">${esc(title)}</span>
             <span class="badge badge-draft">Restricted / Not Visible to ${esc(state.user.role)}</span>
           </div>
-          <div style="font-size:12.5px;">This section is only visible from the ${esc(sectionKey.toUpperCase())} stage onward (and GM/Coordinator).</div>
+          <div style="font-size:12.5px;">This section is only visible from the ${esc(sectionKey.toUpperCase())} stage onward (and GM/Coordinator/Admin).</div>
         </div>
       `;
     }
@@ -486,13 +604,13 @@
             <div>
               <label style="font-size:12px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Name</label>
               ${canEdit
-                ? `<input class="form-control" data-field="${prefix}_name" value="${esc(nameVal || state.user.full_name)}" placeholder="Full Name" />`
+                ? `<input class="form-control" data-field="${prefix}_name" value="${esc(nameVal)}" placeholder="Full Name" />`
                 : `<div class="cell-value" style="border-bottom:1px solid #94a3b8;padding:4px 2px;">${esc(nameVal || "—")}</div>`}
             </div>
             <div>
               <label style="font-size:12px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Signature</label>
               ${canEdit
-                ? `<input class="form-control" data-field="${prefix}_signature" value="${esc(sigVal || state.user.full_name)}" placeholder="Digital Signature" />`
+                ? `<input class="form-control" data-field="${prefix}_signature" value="${esc(sigVal)}" placeholder="Digital Signature" />`
                 : `<div class="cell-value" style="border-bottom:1px solid #94a3b8;padding:4px 2px;">${esc(sigVal || "—")}</div>`}
             </div>
           </div>
@@ -591,7 +709,6 @@
         ${delayWarning}
 
         <div class="proforma-sheet" id="proforma-form-root">
-          <!-- Official SAPS Header -->
           <table class="saps-table">
             <tr>
               <td style="width:14%;text-align:center;font-weight:800;color:var(--navy);">
@@ -617,37 +734,35 @@
             </tr>
           </table>
 
-          <!-- Flight Summary Bar -->
           <table class="saps-table">
             <tr>
               <td class="saps-label">Flight No</td>
-              <td>${renderFieldCell("flight_no", p.flight_no, isCoordEdit, "PF 718")}</td>
+              <td>${renderFieldCell("flight_no", p.flight_no, isCoordEdit)}</td>
               <td class="saps-label">Date</td>
-              <td>${renderFieldCell("flight_date", p.flight_date, isCoordEdit, "06 NOV 2026")}</td>
+              <td>${renderFieldCell("flight_date", p.flight_date, isCoordEdit)}</td>
               <td class="saps-label">A/C Type</td>
-              <td>${renderFieldCell("ac_type", p.ac_type, isCoordEdit, "A320")}</td>
+              <td>${renderFieldCell("ac_type", p.ac_type, isCoordEdit)}</td>
               <td class="saps-label">A/C Reg.</td>
-              <td>${renderFieldCell("ac_reg", p.ac_reg, isCoordEdit, "AP-BPN")}</td>
+              <td>${renderFieldCell("ac_reg", p.ac_reg, isCoordEdit)}</td>
             </tr>
             <tr>
               <td class="saps-label">STA</td>
-              <td>${renderFieldCell("sta", p.sta, isCoordEdit, "2005")}</td>
+              <td>${renderFieldCell("sta", p.sta, isCoordEdit)}</td>
               <td class="saps-label">STD</td>
-              <td>${renderFieldCell("std", p.std, isCoordEdit, "2120")}</td>
+              <td>${renderFieldCell("std", p.std, isCoordEdit)}</td>
               <td class="saps-label">ATA</td>
-              <td>${renderFieldCell("ata", p.ata, isCoordEdit, "2007")}</td>
+              <td>${renderFieldCell("ata", p.ata, isCoordEdit)}</td>
               <td class="saps-label">ATD</td>
-              <td>${renderFieldCell("atd", p.atd, isCoordEdit, "2200")}</td>
+              <td>${renderFieldCell("atd", p.atd, isCoordEdit)}</td>
             </tr>
             <tr>
               <td class="saps-label">BAY</td>
-              <td>${renderFieldCell("bay", p.bay, isCoordEdit, "07")}</td>
+              <td>${renderFieldCell("bay", p.bay, isCoordEdit)}</td>
               <td class="saps-label">Routing</td>
-              <td colspan="5">${renderFieldCell("routing", p.routing, isCoordEdit, "DXB ISB JED")}</td>
+              <td colspan="5">${renderFieldCell("routing", p.routing, isCoordEdit)}</td>
             </tr>
           </table>
 
-          <!-- Main Operational Table (All 19 Rows Matching SAPS/ISB/OPS/TFC/F/006) -->
           <table class="saps-table">
             <tr>
               <td class="saps-label" colspan="2">Flight Plan submitted to pre Flt at:</td>
@@ -787,7 +902,6 @@
             </tr>
           </table>
 
-          <!-- 1. Coordinator Sign-off -->
           ${renderSignoffSection({
             title: "1. Coordinator Sign-off & Remarks",
             sectionKey: "coordinator",
@@ -798,7 +912,6 @@
             remarksLabel: "Remarks of Coordinator:",
           })}
 
-          <!-- 2. Airline Feedback -->
           ${isCreate ? "" : renderSignoffSection({
             title: "2. Airline Representative Review",
             sectionKey: "airline",
@@ -811,7 +924,6 @@
             submitBtnText: "Submit Airline Remarks & Forward to DSM",
           })}
 
-          <!-- 3. DSM Review -->
           ${isCreate ? "" : renderSignoffSection({
             title: "3. Duty Station Manager (DSM) Review",
             sectionKey: "dsm",
@@ -825,7 +937,6 @@
             submitBtnText: "Confirm Docs & Submit DSM Remarks to DGM",
           })}
 
-          <!-- 4. DGM Review -->
           ${isCreate ? "" : renderSignoffSection({
             title: "4. Deputy General Manager (DGM) Review",
             sectionKey: "dgm",
@@ -838,7 +949,6 @@
             submitBtnText: "Submit DGM Remarks & Forward to GM",
           })}
 
-          <!-- 5. General Manager Remarks -->
           ${isCreate ? "" : renderSignoffSection({
             title: "5. General Manager (GM) Oversight & Remarks",
             sectionKey: "gm",
@@ -926,20 +1036,99 @@
       });
     }
 
-    document.querySelectorAll("[data-demo-user]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        handleLogin(btn.getAttribute("data-demo-user"), btn.getAttribute("data-demo-pass"));
-      });
-    });
-
     const logoutBtn = document.getElementById("btn-logout");
     if (logoutBtn) logoutBtn.addEventListener("click", handleLogout);
+
+    const openAdminBtn = document.getElementById("btn-open-admin");
+    if (openAdminBtn) openAdminBtn.addEventListener("click", () => { clearFlash(); loadAdminUsers(); });
 
     const backDash = document.getElementById("btn-back-dashboard");
     if (backDash) backDash.addEventListener("click", () => { clearFlash(); loadDashboard(); });
 
     const backList = document.getElementById("btn-back-list");
     if (backList) backList.addEventListener("click", () => { clearFlash(); loadDashboard(); });
+
+    const createUserForm = document.getElementById("admin-create-user-form");
+    if (createUserForm) {
+      createUserForm.addEventListener("submit", async e => {
+        e.preventDefault();
+        clearFlash();
+        try {
+          await api("/api/admin/users", {
+            method: "POST",
+            body: JSON.stringify({
+              username: document.getElementById("new-username").value,
+              password: document.getElementById("new-password").value,
+              full_name: document.getElementById("new-fullname").value,
+              role: document.getElementById("new-role").value,
+              designation: document.getElementById("new-designation").value,
+            }),
+          });
+          setFlash("success", "New user account created successfully.");
+          await loadAdminUsers();
+        } catch (err) {
+          setFlash("error", err.message);
+          render();
+        }
+      });
+    }
+
+    document.querySelectorAll(".btn-reset-pw").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.getAttribute("data-uid");
+        const uname = btn.getAttribute("data-uname");
+        const newPw = window.prompt(`Enter new password for "${uname}" (minimum 6 characters):`);
+        if (!newPw) return;
+        clearFlash();
+        try {
+          await api(`/api/admin/users/${uid}`, {
+            method: "PATCH",
+            body: JSON.stringify({ password: newPw }),
+          });
+          setFlash("success", `Password updated for "${uname}".`);
+          await loadAdminUsers();
+        } catch (err) {
+          setFlash("error", err.message);
+          render();
+        }
+      });
+    });
+
+    document.querySelectorAll(".btn-toggle-active").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.getAttribute("data-uid");
+        const isActive = btn.getAttribute("data-active") === "1";
+        clearFlash();
+        try {
+          await api(`/api/admin/users/${uid}`, {
+            method: "PATCH",
+            body: JSON.stringify({ is_active: !isActive }),
+          });
+          setFlash("success", `User account ${isActive ? "disabled" : "enabled"}.`);
+          await loadAdminUsers();
+        } catch (err) {
+          setFlash("error", err.message);
+          render();
+        }
+      });
+    });
+
+    document.querySelectorAll(".btn-delete-proforma").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const pid = btn.getAttribute("data-id");
+        const flight = btn.getAttribute("data-flight");
+        if (!window.confirm(`Delete proforma "${flight}" permanently?`)) return;
+        clearFlash();
+        try {
+          await api(`/api/proformas/${pid}`, { method: "DELETE" });
+          setFlash("success", `Proforma "${flight}" deleted.`);
+          await loadDashboard();
+        } catch (err) {
+          setFlash("error", err.message);
+          render();
+        }
+      });
+    });
 
     const applyFilter = document.getElementById("btn-apply-filter");
     if (applyFilter) {
@@ -1024,6 +1213,8 @@
     }
     if (state.view === "login") {
       root.innerHTML = renderLoginView();
+    } else if (state.view === "admin") {
+      root.innerHTML = renderAdminView();
     } else if (state.view === "dashboard") {
       root.innerHTML = renderDashboardView();
     } else {

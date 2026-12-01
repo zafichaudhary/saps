@@ -1,13 +1,14 @@
 -- Supabase Postgres Schema for SAPS Flight Coordination Proforma (REC # SAPS/ISB/OPS/TFC/F/006)
--- Note: The Flask app auto-initializes and seeds these tables on first connection if empty.
+-- Note: The Flask app auto-creates tables and seeds user accounts on first connection.
 
 CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
     full_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK(role IN ('COORDINATOR', 'AIRLINE', 'DSM', 'DGM', 'GM')),
+    role TEXT NOT NULL CHECK(role IN ('ADMIN', 'COORDINATOR', 'AIRLINE', 'DSM', 'DGM', 'GM')),
     designation TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
 
@@ -21,7 +22,7 @@ CREATE TABLE IF NOT EXISTS proformas (
     station TEXT NOT NULL DEFAULT 'ISLAMABAD',
     rec_no TEXT NOT NULL DEFAULT 'SAPS/ISB/OPS/TFC/F/006',
     rev_no TEXT NOT NULL DEFAULT '00',
-    rev_date TEXT NOT NULL DEFAULT '06NOV 2026',
+    rev_date TEXT NOT NULL DEFAULT '',
     page_no TEXT NOT NULL DEFAULT '01 OF 01',
 
     flight_no TEXT NOT NULL DEFAULT '',

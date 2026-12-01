@@ -2,7 +2,7 @@
 for the SAPS Flight Coordination Proforma (REC # SAPS/ISB/OPS/TFC/F/006).
 """
 
-ROLES = ("COORDINATOR", "AIRLINE", "DSM", "DGM", "GM")
+ROLES = ("ADMIN", "COORDINATOR", "AIRLINE", "DSM", "DGM", "GM")
 
 STATUS_DRAFT = "DRAFT"
 STATUS_PENDING_AIRLINE = "PENDING_AIRLINE"
@@ -142,6 +142,7 @@ ALL_COORDINATOR_EDITABLE_FIELDS = (
 # Role-based visibility: downstream sign-off sections are masked unless the role
 # is authorized to view them.
 ROLE_VISIBLE_SECTIONS = {
+    "ADMIN": {"top", "coordinator", "airline", "dsm", "dgm", "gm"},
     "COORDINATOR": {"top", "coordinator", "airline", "dsm", "dgm", "gm"},
     "AIRLINE": {"top", "coordinator", "airline"},
     "DSM": {"top", "coordinator", "airline", "dsm"},

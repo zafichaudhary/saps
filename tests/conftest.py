@@ -74,11 +74,12 @@ SAMPLE_FLIGHT_PAYLOAD = {
 }
 
 ROLE_CREDENTIALS = {
-    "COORDINATOR": ("coordinator", "coord123"),
-    "AIRLINE": ("airline", "airline123"),
-    "DSM": ("dsm", "dsm123"),
-    "DGM": ("dgm", "dgm123"),
-    "GM": ("gm", "gm123"),
+    "ADMIN": ("admin", "Admin@SAPS2026"),
+    "COORDINATOR": ("coordinator", "Coord@SAPS2026"),
+    "AIRLINE": ("airline", "Airline@SAPS2026"),
+    "DSM": ("dsm", "Dsm@SAPS2026"),
+    "DGM": ("dgm", "Dgm@SAPS2026"),
+    "GM": ("gm", "Gm@SAPS2026"),
 }
 
 

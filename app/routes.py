@@ -1,6 +1,7 @@
 """HTTP UI and REST API routes for SAPS Flight Coordination Proforma."""
 
 from flask import Blueprint, g, jsonify, render_template, request, session
+from werkzeug.security import generate_password_hash
 
 from app.auth import authenticate_user, login_required, roles_required
 from app.db import get_db, utc_now_iso
@@ -10,6 +11,7 @@ from app.proforma_schema import (
     DGM_EDITABLE_FIELDS,
     DSM_EDITABLE_FIELDS,
     GM_EDITABLE_FIELDS,
+    ROLES,
     ROLE_VISIBLE_SECTIONS,
     STATUS_AWAITING_GM,
     STATUS_CLOSED,
@@ -24,11 +26,22 @@ ui_bp = Blueprint("ui", __name__)
 api_bp = Blueprint("api", __name__, url_prefix="/api")
 
 ROLE_CAPABILITIES = {
+    "ADMIN": {
+        "can_create": False,
+        "can_edit_operational": False,
+        "editable_section": None,
+        "can_view_drafts": True,
+        "can_manage_users": True,
+        "can_delete_proforma": True,
+        "pending_status": None,
+    },
     "COORDINATOR": {
         "can_create": True,
         "can_edit_operational": True,
         "editable_section": "coordinator",
         "can_view_drafts": True,
+        "can_manage_users": False,
+        "can_delete_proforma": False,
         "pending_status": STATUS_DRAFT,
     },
     "AIRLINE": {
@@ -36,6 +49,8 @@ ROLE_CAPABILITIES = {
         "can_edit_operational": False,
         "editable_section": "airline",
         "can_view_drafts": False,
+        "can_manage_users": False,
+        "can_delete_proforma": False,
         "pending_status": STATUS_PENDING_AIRLINE,
     },
     "DSM": {
@@ -43,6 +58,8 @@ ROLE_CAPABILITIES = {
         "can_edit_operational": False,
         "editable_section": "dsm",
         "can_view_drafts": False,
+        "can_manage_users": False,
+        "can_delete_proforma": False,
         "pending_status": STATUS_PENDING_DSM,
     },
     "DGM": {
@@ -50,6 +67,8 @@ ROLE_CAPABILITIES = {
         "can_edit_operational": False,
         "editable_section": "dgm",
         "can_view_drafts": False,
+        "can_manage_users": False,
+        "can_delete_proforma": False,
         "pending_status": STATUS_PENDING_DGM,
     },
     "GM": {
@@ -57,11 +76,14 @@ ROLE_CAPABILITIES = {
         "can_edit_operational": False,
         "editable_section": "gm",
         "can_view_drafts": True,
+        "can_manage_users": False,
+        "can_delete_proforma": False,
         "pending_status": STATUS_AWAITING_GM,
     },
 }
 
 ROLE_LOG_VISIBILITY = {
+    "ADMIN": {"ADMIN", "COORDINATOR", "AIRLINE", "DSM", "DGM", "GM"},
     "COORDINATOR": {"COORDINATOR", "AIRLINE", "DSM", "DGM", "GM"},
     "AIRLINE": {"COORDINATOR", "AIRLINE"},
     "DSM": {"COORDINATOR", "AIRLINE", "DSM"},
@@ -212,8 +234,10 @@ def index():
 
 @api_bp.route("/health", methods=["GET"])
 def health():
-    """Simple healthcheck endpoint."""
-    return jsonify({"status": "ok"}), 200
+    """Healthcheck endpoint reporting connected database engine."""
+    db = get_db()
+    db.scalar("SELECT 1")
+    return jsonify({"status": "ok", "database": "postgres" if db.is_postgres else "sqlite"}), 200
 
 
 @api_bp.route("/auth/login", methods=["POST"])
@@ -346,7 +370,7 @@ def create_proforma():
         "station": _clean_text(payload.get("station")) or "ISLAMABAD",
         "rec_no": _clean_text(payload.get("rec_no")) or "SAPS/ISB/OPS/TFC/F/006",
         "rev_no": _clean_text(payload.get("rev_no")) or "00",
-        "rev_date": _clean_text(payload.get("rev_date")) or "06NOV 2026",
+        "rev_date": _clean_text(payload.get("rev_date")),
         "page_no": _clean_text(payload.get("page_no")) or "01 OF 01",
     }
 
@@ -490,3 +514,131 @@ def submit_gm_review(proforma_id: int):
         require_name_sig=False,
         require_docs_checked=False,
     )
+
+
+@api_bp.route("/proformas/<int:proforma_id>", methods=["DELETE"])
+@roles_required("ADMIN")
+def delete_proforma(proforma_id: int):
+    """Delete a proforma (Admin only)."""
+    row = _get_proforma_row(proforma_id)
+    if row is None:
+        return jsonify({"error": "Proforma not found."}), 404
+    db = get_db()
+    db.execute("DELETE FROM proformas WHERE id = ?", (proforma_id,))
+    db.commit()
+    return jsonify({"message": f"Proforma {row['flight_no']} deleted."}), 200
+
+
+@api_bp.route("/admin/users", methods=["GET"])
+@roles_required("ADMIN")
+def admin_list_users():
+    """List all user accounts (Admin only)."""
+    rows = get_db().execute(
+        "SELECT id, username, full_name, role, designation, is_active, created_at FROM users ORDER BY id ASC"
+    ).fetchall()
+    users = [{**dict(r), "is_active": bool(r["is_active"])} for r in rows]
+    return jsonify({"users": users}), 200
+
+
+@api_bp.route("/admin/users", methods=["POST"])
+@roles_required("ADMIN")
+def admin_create_user():
+    """Create a new user account with role and password (Admin only)."""
+    payload = _get_json_payload()
+    if payload is None:
+        return jsonify({"error": "Invalid JSON body."}), 400
+
+    username = _clean_text(payload.get("username")).lower()
+    password = payload.get("password") or ""
+    full_name = _clean_text(payload.get("full_name"))
+    role = _clean_text(payload.get("role")).upper()
+    designation = _clean_text(payload.get("designation"))
+
+    if not username or len(username) < 3 or " " in username:
+        return jsonify({"error": "Username must be at least 3 characters without spaces."}), 400
+    if len(password) < 6:
+        return jsonify({"error": "Password must be at least 6 characters."}), 400
+    if not full_name:
+        return jsonify({"error": "Full name is required."}), 400
+    if role not in ROLES:
+        return jsonify({"error": f"Invalid role. Allowed roles: {', '.join(ROLES)}"}), 400
+
+    db = get_db()
+    existing = db.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
+    if existing is not None:
+        return jsonify({"error": f"Username '{username}' already exists."}), 409
+
+    user_id = db.insert_row(
+        "users",
+        {
+            "username": username,
+            "password_hash": generate_password_hash(password),
+            "full_name": full_name,
+            "role": role,
+            "designation": designation or role,
+            "is_active": 1,
+            "created_at": utc_now_iso(),
+        },
+    )
+    db.commit()
+    created = db.execute(
+        "SELECT id, username, full_name, role, designation, is_active, created_at FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+    return jsonify({"user": {**dict(created), "is_active": bool(created["is_active"])}}), 201
+
+
+@api_bp.route("/admin/users/<int:user_id>", methods=["PATCH"])
+@roles_required("ADMIN")
+def admin_update_user(user_id: int):
+    """Update user profile, role, active state, or reset password (Admin only)."""
+    payload = _get_json_payload()
+    if payload is None:
+        return jsonify({"error": "Invalid JSON body."}), 400
+
+    db = get_db()
+    row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        return jsonify({"error": "User not found."}), 404
+
+    updates = {}
+    if "full_name" in payload:
+        full_name = _clean_text(payload.get("full_name"))
+        if not full_name:
+            return jsonify({"error": "Full name cannot be empty."}), 400
+        updates["full_name"] = full_name
+
+    if "designation" in payload:
+        updates["designation"] = _clean_text(payload.get("designation")) or row["role"]
+
+    if "role" in payload:
+        new_role = _clean_text(payload.get("role")).upper()
+        if new_role not in ROLES:
+            return jsonify({"error": f"Invalid role. Allowed roles: {', '.join(ROLES)}"}), 400
+        if user_id == g.user["id"] and new_role != "ADMIN":
+            return jsonify({"error": "Admin cannot demote their own active account."}), 400
+        updates["role"] = new_role
+
+    if "is_active" in payload:
+        active = bool(payload.get("is_active"))
+        if user_id == g.user["id"] and not active:
+            return jsonify({"error": "Admin cannot deactivate their own active account."}), 400
+        updates["is_active"] = 1 if active else 0
+
+    if "password" in payload and payload.get("password"):
+        new_pw = str(payload.get("password"))
+        if len(new_pw) < 6:
+            return jsonify({"error": "Password must be at least 6 characters."}), 400
+        updates["password_hash"] = generate_password_hash(new_pw)
+
+    if updates:
+        set_clause = ", ".join(f"{col} = ?" for col in updates.keys())
+        db.execute(f"UPDATE users SET {set_clause} WHERE id = ?", (*updates.values(), user_id))
+        db.commit()
+
+    updated = db.execute(
+        "SELECT id, username, full_name, role, designation, is_active, created_at FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+    return jsonify({"user": {**dict(updated), "is_active": bool(updated["is_active"])}}), 200
+
